@@ -1,0 +1,5 @@
+google-genai
+requests
+beautifulsoup4
+dnspython
+phonenumbers
