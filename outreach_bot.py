@@ -220,28 +220,36 @@ Return ONLY valid JSON:
                 contents=prompt,
                 config=types.GenerateContentConfig(temperature=0.75, response_mime_type="application/json"),
             )
-            return json.loads(res.text)
+            data = json.loads(res.text)
+            if not data.get("subject", "").strip() or not data.get("email_body", "").strip():
+                raise ValueError("Empty subject or body returned by Gemini")
+            return {"ok": True, **data}
         except APIError as e:
             if e.code == 429 and attempt < 2:
                 time.sleep(30 * (attempt + 1))
             else:
-                return {"subject": "", "email_body": f"API Error: {e.message}", "whatsapp_message": ""}
+                raise RuntimeError(f"Gemini API Error ({e.code}): {e.message}") from e
         except Exception as exc:
-            return {"subject": "", "email_body": f"Error: {exc}", "whatsapp_message": ""}
-    return {"subject": "", "email_body": "Failed", "whatsapp_message": ""}
+            if attempt == 2:
+                raise RuntimeError(f"Pitch generation failed: {exc}") from exc
+            time.sleep(5)
+    raise RuntimeError("Pitch generation failed after retries")
 
 
 def send_email(to_email: str, subject: str, body: str, reply_to_msg_id: str = "") -> str:
     if not GMAIL_USER or not GMAIL_APP_PASSWORD or not to_email:
         return "SKIPPED"
+    if not subject.strip() or not body.strip() or "API Error:" in body:
+        return "BLOCKED_INVALID_CONTENT"
+
     msg = EmailMessage()
     msg["From"] = f"{YOUR_NAME} | {YOUR_AGENCY_NAME} <{GMAIL_USER}>"
     msg["To"] = to_email
-    msg["Subject"] = subject
+    msg["Subject"] = subject.strip()
     if reply_to_msg_id:
         msg["In-Reply-To"] = reply_to_msg_id
         msg["References"] = reply_to_msg_id
-    msg.set_content(body)
+    msg.set_content(body.strip())
 
     try:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as smtp:
@@ -279,8 +287,13 @@ def process_inbound_replies():
             if msg_id in replied_ids:
                 continue
 
-            sender = email.utils.parseaddr(raw_msg.get("From", ""))[1]
-            if any(x in sender.lower() for x in ["mailer-daemon", "noreply", "no-reply", "google.com"]):
+            sender = email.utils.parseaddr(raw_msg.get("From", ""))[1].lower()
+            if (
+                not sender
+                or sender == GMAIL_USER.lower()
+                or any(x in sender for x in ["mailer-daemon", "postmaster", "noreply", "no-reply", "googlemail.com", "google.com"])
+            ):
+                replied_ids.add(msg_id)
                 continue
 
             raw_subj = decode_header(raw_msg.get("Subject", ""))[0][0]
@@ -295,6 +308,10 @@ def process_inbound_replies():
             else:
                 body_text = raw_msg.get_payload(decode=True).decode(errors="ignore")
 
+            if "Address not found" in body_text or "Delivery Status Notification" in subject:
+                replied_ids.add(msg_id)
+                continue
+
             reply_prompt = f"""
 You are {YOUR_NAME}, founder of {YOUR_AGENCY_NAME}. A restaurant owner replied to your outreach email.
 Client ({sender}) wrote: {body_text[:700]}
@@ -305,8 +322,12 @@ Portfolio Links:
 Write a warm, helpful reply (under 85 words) answering their message, sharing our restaurant demos, and inviting them to chat on WhatsApp (https://wa.me/{YOUR_WHATSAPP_NUMBER}) for a free homepage preview.
 """
             ai_res = client.models.generate_content(model=GEMINI_MODEL, contents=reply_prompt)
+            reply_body = (ai_res.text or "").strip()
+            if not reply_body:
+                continue
+
             re_subj = subject if subject.lower().startswith("re:") else f"Re: {subject}"
-            send_status = send_email(sender, re_subj, ai_res.text.strip(), reply_to_msg_id=msg_id)
+            send_status = send_email(sender, re_subj, reply_body, reply_to_msg_id=msg_id)
 
             replied_ids.add(msg_id)
             notify_telegram(
@@ -366,13 +387,11 @@ def main():
         for idx, lead in enumerate(collected_leads, start=1):
             print(f"[{idx}/{len(collected_leads)}] Generating pitch for {lead['name']} ({lead['city']})...")
             pitch = generate_attractive_pitch(lead)
-            subj = pitch.get("subject", "")
-            body = pitch.get("email_body", "")
-            wa_msg = pitch.get("whatsapp_message", "")
+            subj = pitch.get("subject", "").strip()
+            body = pitch.get("email_body", "").strip()
+            wa_msg = pitch.get("whatsapp_message", "").strip()
 
-            if not lead["email"]:
-                status = "WHATSAPP_LINK_READY"
-            elif state["emails_sent_today"] >= DAILY_EMAIL_CAP:
+            if state["emails_sent_today"] >= DAILY_EMAIL_CAP:
                 status = "DAILY_CAP_REACHED"
             else:
                 status = send_email(lead["email"], subj, body)
