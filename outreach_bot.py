@@ -44,7 +44,7 @@ PORTFOLIO_LINKS = """
 - Live Restaurant Ordering Demo: https://namma-ooru-hotel.netlify.app/
 """
 
-LEADS_PER_RUN = 10
+LEADS_PER_RUN = 10          # 10 per run x 5 runs/day = 50/day (increase to 25 then 50 after Week 1)
 DAILY_EMAIL_CAP = 250
 GEMINI_MODEL = "gemini-2.5-flash"
 AI_DELAY_SECONDS = 12
@@ -61,7 +61,7 @@ TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
 if not GEMINI_API_KEY:
-    raise RuntimeError("ERROR: GEMINI_API_KEY secret is missing in GitHub Settings -> Secrets -> Actions.")
+    raise RuntimeError("Missing GEMINI_API_KEY in GitHub Settings -> Secrets -> Actions.")
 
 client = genai.Client(api_key=GEMINI_API_KEY)
 
@@ -76,7 +76,7 @@ def notify_telegram(message: str):
             timeout=10,
         )
     except Exception as exc:
-        print(f"Telegram alert skipped: {exc}")
+        print(f"Telegram notification skipped: {exc}")
 
 
 def load_state() -> dict:
@@ -161,7 +161,7 @@ def fetch_no_website_restaurants(city: str, country: str, seen: set[str]) -> lis
     if elements is None:
         raise RuntimeError(f"All Overpass mirrors failed for {city}: {last_err}")
 
-    print(f"OpenStreetMap returned {len(elements)} raw restaurant nodes in {city}.")
+    print(f"Found {len(elements)} raw restaurant listings without websites in {city}.")
 
     fresh_leads = []
     for el in elements:
