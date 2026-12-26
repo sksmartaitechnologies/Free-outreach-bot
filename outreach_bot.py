@@ -175,10 +175,10 @@ def fetch_no_website_restaurants(city: str, country: str, seen: set[str]) -> lis
 
         raw_email = (tags.get("email") or tags.get("contact:email") or "").strip().lower()
         raw_phone = (tags.get("phone") or tags.get("contact:phone") or "").strip()
-        has_wa, wa_link = check_whatsapp_number(raw_phone, country)
+        _, wa_link = check_whatsapp_number(raw_phone, country)
         has_email = is_valid_email_mx(raw_email)
 
-        if not has_email and not has_wa:
+        if not has_email:
             seen.add(key)
             continue
 
@@ -189,7 +189,7 @@ def fetch_no_website_restaurants(city: str, country: str, seen: set[str]) -> lis
             "city": city,
             "country": country,
             "address": address,
-            "email": raw_email if has_email else "",
+            "email": raw_email,
             "wa_link": wa_link,
         })
     return fresh_leads
