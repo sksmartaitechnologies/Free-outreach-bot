@@ -67,6 +67,11 @@ GMAIL_APP_PASSWORD = os.environ.get("GMAIL_APP_PASSWORD", "").strip().replace(" 
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
+BLOCKED_EMAIL_PREFIXES = (
+    "noreply@", "no-reply@", "donotreply@", "mailer-daemon@",
+    "postmaster@", "abuse@", "spam@", "example@", "test@"
+)
+
 
 def notify_telegram(message: str):
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
@@ -128,10 +133,15 @@ def check_whatsapp_number(raw_phone: str, country_code: str) -> tuple[bool, str]
 
 
 def is_valid_email_mx(addr: str) -> bool:
-    if not addr or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", addr):
+    if not addr or any(addr.startswith(prefix) for prefix in BLOCKED_EMAIL_PREFIXES):
+        return False
+    if not re.match(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$", addr):
+        return False
+    domain = addr.split("@")[1]
+    if domain in {"example.com", "test.com", "domain.com", "email.com"}:
         return False
     try:
-        return len(dns.resolver.resolve(addr.split("@")[1], "MX", lifetime=5)) > 0
+        return len(dns.resolver.resolve(domain, "MX", lifetime=5)) > 0
     except Exception:
         return False
 
@@ -185,12 +195,12 @@ def fetch_no_website_restaurants(city: str, country: str, seen: set[str]) -> lis
         if key in seen:
             continue
 
-        raw_email = (tags.get("email") or tags.get("contact:email") or "").strip().lower()
+        raw_email_field = (tags.get("email") or tags.get("contact:email") or "").strip().lower()
+        first_email = re.split(r"[;/,\s]+", raw_email_field)[0].strip()
         raw_phone = (tags.get("phone") or tags.get("contact:phone") or "").strip()
         _, wa_link = check_whatsapp_number(raw_phone, country)
-        has_email = is_valid_email_mx(raw_email)
 
-        if not has_email:
+        if not is_valid_email_mx(first_email):
             seen.add(key)
             continue
 
@@ -201,7 +211,7 @@ def fetch_no_website_restaurants(city: str, country: str, seen: set[str]) -> lis
             "city": city,
             "country": country,
             "address": address,
-            "email": raw_email,
+            "email": first_email,
             "wa_link": wa_link,
         })
     return fresh_leads
@@ -341,7 +351,6 @@ def process_inbound_replies(contacted_emails: set[str]):
             re_subj = subject if subject.lower().startswith("re:") else f"Re: {subject}"
             send_status = send_email(sender, re_subj, reply_body, reply_to_msg_id=msg_id)
 
-            # Mark lead reply as seen and log its Message-ID so it is never answered twice
             mail.store(num, "+FLAGS", "\\Seen")
             replied_ids.add(msg_id)
             notify_telegram(
