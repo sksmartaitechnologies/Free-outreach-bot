@@ -2,8 +2,14 @@ name: 24/7 Restaurant Client Bot
 
 on:
   schedule:
-    - cron: "0 2,6,10,14,18 * * *"
-    - cron: "*/20 * * * *"
+    # 5 daily map outreach runs (50 emails each = 250/day)
+    - cron: '0 2 * * *'
+    - cron: '0 6 * * *'
+    - cron: '0 10 * * *'
+    - cron: '0 14 * * *'
+    - cron: '0 18 * * *'
+    # Check lead replies every 20 minutes without querying the map
+    - cron: '*/20 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -13,12 +19,19 @@ jobs:
   run-bot:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-      - run: pip install -r requirements.txt
-      - env:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run outreach bot
+        env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
@@ -26,13 +39,14 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           if [ "${{ github.event.schedule }}" = "*/20 * * * *" ]; then
-            python -c "import outreach_bot; outreach_bot.process_inbound_replies()"
+            python outreach_bot.py --replies-only
           else
             python outreach_bot.py
           fi
-      - run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add master_leads.csv city_progress.json replied_threads.json 2>/dev/null || true
-          git diff --quiet && git diff --staged --quiet || git commit -m "Update leads and replies"
-          git push
+
+      - name: Save updated leads and progress
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add master_leads.csv city_progress.json replied_threads.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Update leads and progress" && git push)
