@@ -12,9 +12,6 @@ from email.message import EmailMessage
 import dns.resolver
 import phonenumbers
 import requests
-from google import genai
-from google.genai import types
-from google.genai.errors import APIError
 
 # ==========================================
 # 1. PRIORITY CITY QUEUE (FOREIGN FIRST -> INDIA)
@@ -32,23 +29,16 @@ CITY_QUEUE = [
 ]
 
 # ==========================================
-# 2. AGENCY & PORTFOLIO DETAILS
+# 2. AGENCY & CAMPAIGN SETTINGS (250 EMAILS/DAY)
 # ==========================================
 YOUR_NAME = "Santha Kumar"
 YOUR_AGENCY_NAME = "SK SMART AI TECHNOLOGIES"
 YOUR_WHATSAPP_NUMBER = "919361483073"
+YOUR_WEBSITE = "https://www.sksmartaitechnologies.com"
 
-PORTFOLIO_LINKS = """
-- Agency Portfolio: https://sksmartaitechnologies.github.io/
-- Live Fine-Dining Demo: https://grand-chola.netlify.app/
-- Live Restaurant Ordering Demo: https://namma-ooru-hotel.netlify.app/
-"""
-
-LEADS_PER_RUN = 10          # 10 per run x 5 runs/day = 50/day (increase to 25 then 50 after Week 1)
+LEADS_PER_RUN = 50          # 50 per run x 5 scheduled runs/day = 250 emails/day
 DAILY_EMAIL_CAP = 250
-GEMINI_MODEL = "gemini-2.5-flash"
-AI_DELAY_SECONDS = 12
-EMAIL_DELAY_SECONDS = 25
+EMAIL_DELAY_SECONDS = 4     # 50 emails x 4s = ~3.3 minutes per run (safe for GitHub Actions)
 
 STATE_FILE = "city_progress.json"
 CSV_FILE = "master_leads.csv"
@@ -59,11 +49,6 @@ GMAIL_USER = os.environ.get("GMAIL_USER", "").strip()
 GMAIL_APP_PASSWORD = os.environ.get("GMAIL_APP_PASSWORD", "").strip().replace(" ", "")
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-
-if not GEMINI_API_KEY:
-    raise RuntimeError("Missing GEMINI_API_KEY in GitHub Settings -> Secrets -> Actions.")
-
-client = genai.Client(api_key=GEMINI_API_KEY)
 
 
 def notify_telegram(message: str):
@@ -135,7 +120,7 @@ def fetch_no_website_restaurants(city: str, country: str, seen: set[str]) -> lis
     out center tags;
     """
     headers = {
-        "User-Agent": "SKSmartLeadDiscovery/1.0 (https://sksmartaitechnologies.github.io/)",
+        "User-Agent": "SKSmartLeadDiscovery/1.0 (https://www.sksmartaitechnologies.com)",
         "Accept": "application/json",
     }
     mirrors = [
@@ -195,52 +180,40 @@ def fetch_no_website_restaurants(city: str, country: str, seen: set[str]) -> lis
     return fresh_leads
 
 
-def generate_attractive_pitch(lead: dict) -> dict:
-    prompt = f"""
-You are a B2B web consultant at {YOUR_AGENCY_NAME} (founded by {YOUR_NAME}).
-We build custom restaurant websites with online table booking, digital QR menus, and direct WhatsApp ordering (0% delivery app commission).
-
-Restaurant: {lead['name']} in {lead['city']}, {lead['country']} ({lead['address']})
-Problem: Listed on maps with NO official website.
-
-Our Portfolio Links:
-{PORTFOLIO_LINKS}
-
-Return ONLY valid JSON:
-{{
-  "subject": "Short curiosity subject mentioning {lead['name']} (under 50 chars)",
-  "email_body": "4-sentence plain-text cold email. Mention diners searching '{lead['name']} {lead['city']}' find no direct website, share our live restaurant demo links, and ask: 'Want me to send a free homepage preview for {lead['name']}?' Include WhatsApp link https://wa.me/{YOUR_WHATSAPP_NUMBER}. Sign off as {YOUR_NAME}, {YOUR_AGENCY_NAME}.",
-  "whatsapp_message": "Friendly WhatsApp pitch under 60 words with one live demo link and a quick question."
-}}
-"""
-    for attempt in range(3):
-        try:
-            res = client.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=prompt,
-                config=types.GenerateContentConfig(temperature=0.75, response_mime_type="application/json"),
-            )
-            data = json.loads(res.text)
-            if not data.get("subject", "").strip() or not data.get("email_body", "").strip():
-                raise ValueError("Empty subject or body returned by Gemini")
-            return {"ok": True, **data}
-        except APIError as e:
-            if e.code == 429 and attempt < 2:
-                time.sleep(30 * (attempt + 1))
-            else:
-                raise RuntimeError(f"Gemini API Error ({e.code}): {e.message}") from e
-        except Exception as exc:
-            if attempt == 2:
-                raise RuntimeError(f"Pitch generation failed: {exc}") from exc
-            time.sleep(5)
-    raise RuntimeError("Pitch generation failed after retries")
+def build_custom_pitch(lead: dict) -> dict:
+    subject = f"Custom Website for {lead['name']} | {YOUR_AGENCY_NAME}"
+    email_body = (
+        f"Hi {lead['name']} Team!\n\n"
+        f"We are from {YOUR_AGENCY_NAME}. We create professional websites for businesses. "
+        f"We would love to build a beautiful website to showcase your products online. Are you interested? 😊\n\n"
+        f"Showcase your shop to the world with a beautiful, customised website! 🌍\n\n"
+        f"At {YOUR_AGENCY_NAME}, we create professional websites with online ordering facilities "
+        f"to help your business reach more customers and grow faster.\n\n"
+        f"\"Don't just grow your business, take it to the next level!\" 🚀\n\n"
+        f"Let's take your business online!\n"
+        f"Visit our website: {YOUR_WEBSITE}\n"
+        f"Chat with us on WhatsApp: https://wa.me/{YOUR_WHATSAPP_NUMBER}\n\n"
+        f"Best regards,\n"
+        f"{YOUR_NAME}\n"
+        f"{YOUR_AGENCY_NAME}"
+    )
+    whatsapp_message = (
+        f"Hi {lead['name']}! We are from {YOUR_AGENCY_NAME}. We create professional websites "
+        f"with online ordering facilities to help your business grow faster! 🚀 "
+        f"Visit our website: {YOUR_WEBSITE} — Are you interested? 😊"
+    )
+    return {
+        "subject": subject,
+        "email_body": email_body,
+        "whatsapp_message": whatsapp_message,
+    }
 
 
 def send_email(to_email: str, subject: str, body: str, reply_to_msg_id: str = "") -> str:
     if not GMAIL_USER or not GMAIL_APP_PASSWORD or not to_email:
         return "SKIPPED"
-    if not subject.strip() or not body.strip() or "API Error:" in body:
-        return "BLOCKED_INVALID_CONTENT"
+    if not subject.strip() or not body.strip():
+        return "BLOCKED_EMPTY_CONTENT"
 
     msg = EmailMessage()
     msg["From"] = f"{YOUR_NAME} | {YOUR_AGENCY_NAME} <{GMAIL_USER}>"
@@ -259,6 +232,33 @@ def send_email(to_email: str, subject: str, body: str, reply_to_msg_id: str = ""
     except Exception as exc:
         print(f"SMTP send failed for {to_email}: {exc}")
         return f"FAILED:{type(exc).__name__}"
+
+
+def generate_smart_reply(sender: str, body_text: str) -> str:
+    fallback_reply = (
+        f"Hi! Thank you for replying to {YOUR_AGENCY_NAME}. 😊\n\n"
+        f"We would love to build a customised website with online ordering for your business. "
+        f"You can explore our work at {YOUR_WEBSITE} or message us directly on WhatsApp at "
+        f"https://wa.me/{YOUR_WHATSAPP_NUMBER} so we can share a free homepage preview!\n\n"
+        f"Best regards,\n{YOUR_NAME}\n{YOUR_AGENCY_NAME}"
+    )
+    if not GEMINI_API_KEY:
+        return fallback_reply
+    try:
+        from google import genai
+        client = genai.Client(api_key=GEMINI_API_KEY)
+        prompt = (
+            f"You are {YOUR_NAME}, founder of {YOUR_AGENCY_NAME} ({YOUR_WEBSITE}). "
+            f"A business owner ({sender}) replied to our outreach email: {body_text[:600]}\n"
+            f"Write a warm reply under 80 words inviting them to WhatsApp https://wa.me/{YOUR_WHATSAPP_NUMBER} "
+            f"for a free website preview."
+        )
+        res = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+        text = (res.text or "").strip()
+        return text if text else fallback_reply
+    except Exception as exc:
+        print(f"Gemini reply fallback used: {exc}")
+        return fallback_reply
 
 
 def process_inbound_replies():
@@ -312,20 +312,7 @@ def process_inbound_replies():
                 replied_ids.add(msg_id)
                 continue
 
-            reply_prompt = f"""
-You are {YOUR_NAME}, founder of {YOUR_AGENCY_NAME}. A restaurant owner replied to your outreach email.
-Client ({sender}) wrote: {body_text[:700]}
-
-Portfolio Links:
-{PORTFOLIO_LINKS}
-
-Write a warm, helpful reply (under 85 words) answering their message, sharing our restaurant demos, and inviting them to chat on WhatsApp (https://wa.me/{YOUR_WHATSAPP_NUMBER}) for a free homepage preview.
-"""
-            ai_res = client.models.generate_content(model=GEMINI_MODEL, contents=reply_prompt)
-            reply_body = (ai_res.text or "").strip()
-            if not reply_body:
-                continue
-
+            reply_body = generate_smart_reply(sender, body_text)
             re_subj = subject if subject.lower().startswith("re:") else f"Re: {subject}"
             send_status = send_email(sender, re_subj, reply_body, reply_to_msg_id=msg_id)
 
@@ -334,7 +321,7 @@ Write a warm, helpful reply (under 85 words) answering their message, sharing ou
                 f"CLIENT REPLIED!\nFrom: {sender}\nSubject: {subject}\n"
                 f"Message: {body_text[:200]}\nAuto-Reply: {send_status}"
             )
-            time.sleep(AI_DELAY_SECONDS)
+            time.sleep(2)
 
         mail.logout()
         with open(REPLIED_LOG, "w", encoding="utf-8") as f:
@@ -344,12 +331,19 @@ Write a warm, helpful reply (under 85 words) answering their message, sharing ou
 
 
 def main():
+    if not GMAIL_USER or not GMAIL_APP_PASSWORD:
+        raise RuntimeError("Missing GMAIL_USER or GMAIL_APP_PASSWORD in GitHub Settings -> Secrets -> Actions.")
+
     process_inbound_replies()
     state = load_state()
     today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if state.get("emails_sent_date") != today_str:
         state["emails_sent_date"] = today_str
         state["emails_sent_today"] = 0
+
+    if state["emails_sent_today"] >= DAILY_EMAIL_CAP:
+        print(f"Daily cap of {DAILY_EMAIL_CAP} emails already reached today.")
+        return
 
     seen = load_seen_businesses()
     collected_leads = []
@@ -385,16 +379,13 @@ def main():
             writer.writeheader()
 
         for idx, lead in enumerate(collected_leads, start=1):
-            print(f"[{idx}/{len(collected_leads)}] Generating pitch for {lead['name']} ({lead['city']})...")
-            pitch = generate_attractive_pitch(lead)
-            subj = pitch.get("subject", "").strip()
-            body = pitch.get("email_body", "").strip()
-            wa_msg = pitch.get("whatsapp_message", "").strip()
-
             if state["emails_sent_today"] >= DAILY_EMAIL_CAP:
                 status = "DAILY_CAP_REACHED"
+                pitch = build_custom_pitch(lead)
             else:
-                status = send_email(lead["email"], subj, body)
+                pitch = build_custom_pitch(lead)
+                print(f"[{idx}/{len(collected_leads)}] Sending email to {lead['name']} ({lead['email']})...")
+                status = send_email(lead["email"], pitch["subject"], pitch["email_body"])
                 if status == "SENT":
                     state["emails_sent_today"] += 1
                     save_state(state)
@@ -409,16 +400,15 @@ def main():
                 "Email": lead["email"],
                 "WhatsApp Link": lead["wa_link"],
                 "Email Status": status,
-                "Subject": subj,
-                "Email Body": body,
-                "WhatsApp Pitch": wa_msg,
+                "Subject": pitch["subject"],
+                "Email Body": pitch["email_body"],
+                "WhatsApp Pitch": pitch["whatsapp_message"],
             })
             f.flush()
-            if idx < len(collected_leads):
-                time.sleep(AI_DELAY_SECONDS)
 
     save_state(state)
-    print(f"Done! Total emails sent today: {state['emails_sent_today']}")
+    notify_telegram(f"Batch complete! Emails sent today: {state['emails_sent_today']}/{DAILY_EMAIL_CAP}")
+    print(f"Done! Total emails sent today: {state['emails_sent_today']}/{DAILY_EMAIL_CAP}")
 
 
 if __name__ == "__main__":
