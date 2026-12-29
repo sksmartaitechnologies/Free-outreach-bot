@@ -1,8 +1,8 @@
-name: 24/7 Restaurant Client Bot
+name: 24/7 Tamil Nadu Business Outreach Bot
 
 on:
   schedule:
-    # 5 daily map outreach runs (50 emails each = 250/day)
+    # 5 daily outreach runs across Tamil Nadu (15 emails each = 75/day; increase LEADS_PER_RUN to 50 after 2 weeks for 250/day)
     - cron: '0 2 * * *'
     - cron: '0 6 * * *'
     - cron: '0 10 * * *'
@@ -12,9 +12,8 @@ on:
     - cron: '*/20 * * * *'
   workflow_dispatch:
 
-# Prevents two runs from overlapping and causing git push conflicts
 concurrency:
-  group: restaurant-outreach-bot
+  group: tamilnadu-outreach-bot
   cancel-in-progress: false
 
 permissions:
@@ -26,6 +25,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -33,9 +34,11 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests dnspython phonenumbers google-genai
 
-      - name: Run outreach bot
+      - name: Run Tamil Nadu outreach bot
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
@@ -53,9 +56,13 @@ jobs:
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git add -f master_leads.csv city_progress.json replied_threads.json 2>/dev/null || true
+          touch master_leads.csv city_progress.json replied_threads.json
+          git add -f master_leads.csv city_progress.json replied_threads.json
           if ! git diff --staged --quiet; then
-            git commit -m "Update leads and progress"
-            git pull --rebase origin main || true
-            git push
+            CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+            git commit -m "Update Tamil Nadu leads and progress"
+            git pull --rebase origin "$CURRENT_BRANCH" || true
+            git push origin "$CURRENT_BRANCH" || true
+          else
+            echo "No new changes to commit."
           fi
