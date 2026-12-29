@@ -12,6 +12,11 @@ on:
     - cron: '*/20 * * * *'
   workflow_dispatch:
 
+# Prevents two runs from overlapping and causing git push conflicts
+concurrency:
+  group: restaurant-outreach-bot
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -48,5 +53,9 @@ jobs:
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git add master_leads.csv city_progress.json replied_threads.json
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Update leads and progress" && git push)
+          git add -f master_leads.csv city_progress.json replied_threads.json 2>/dev/null || true
+          if ! git diff --staged --quiet; then
+            git commit -m "Update leads and progress"
+            git pull --rebase origin main || true
+            git push
+          fi
