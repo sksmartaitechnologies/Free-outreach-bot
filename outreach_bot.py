@@ -37,7 +37,7 @@ YOUR_WEBSITE = "https://www.sksmartaitechnologies.com"
 
 LEADS_PER_RUN = 50          # 50 per run x 5 scheduled runs/day = 250 emails/day
 DAILY_EMAIL_CAP = 250
-EMAIL_DELAY_SECONDS = 4     # 50 emails x 4s = ~3.3 minutes per batch
+EMAIL_DELAY_SECONDS = 4     # 50 emails x 4s = ~3.3 minutes per run
 
 STATE_FILE = "city_progress.json"
 CSV_FILE = "master_leads.csv"
@@ -89,8 +89,11 @@ def load_state() -> dict:
 
 
 def save_state(state: dict):
-    with open(STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2)
+    try:
+        with open(STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=2)
+    except Exception as exc:
+        print(f"State save warning: {exc}")
 
 
 def load_seen_and_contacted() -> tuple[set[str], set[str]]:
@@ -145,7 +148,20 @@ def classify_business_category(tags: dict) -> str:
     amenity = (tags.get("amenity") or "").lower()
     shop = (tags.get("shop") or "").lower()
     tourism = (tags.get("tourism") or "").lower()
+    healthcare = (tags.get("healthcare") or "").lower()
+    speciality = (tags.get("healthcare:speciality") or "").lower()
+    office = (tags.get("office") or "").lower()
 
+    if amenity == "dentist" or healthcare == "dentist" or "dental" in speciality:
+        return "Dental Clinic"
+    if healthcare == "physiotherapist" or office == "therapist" or "physiotherapy" in speciality:
+        return "Physiotherapy Center"
+    if shop in {"motorcycle_parts", "motorcycle", "motorcycle_repair"}:
+        return "Bike Spare Parts Shop"
+    if shop in {"car_parts", "car_repair", "tyres"}:
+        return "Car Spare Parts Shop"
+    if office in {"estate_agent", "property_management"} or shop == "estate_agent":
+        return "Real Estate"
     if shop == "bakery":
         return "Bakery"
     if tourism in {"hotel", "guest_house", "motel", "hostel", "resort"} or amenity == "lodging":
@@ -156,7 +172,7 @@ def classify_business_category(tags: dict) -> str:
         return "Beauty Parlour"
     if (
         amenity in {"college", "school", "training", "kindergarten", "university", "language_school", "music_school", "driving_school"}
-        or tags.get("office") == "educational_institution"
+        or office == "educational_institution"
     ):
         return "Education Center"
     return "Restaurant"
@@ -164,22 +180,24 @@ def classify_business_category(tags: dict) -> str:
 
 def fetch_tamil_nadu_businesses(city: str, seen: set[str]) -> list[dict]:
     query = f"""
-    [out:json][timeout:50];
+    [out:json][timeout:55];
     area["name"="{city}"]["boundary"="administrative"]->.searchArea;
     (
-      node["amenity"~"^(restaurant|fast_food|cafe)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
-      way["amenity"~"^(restaurant|fast_food|cafe)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
-      node["shop"~"^(bakery|furniture|interior_decoration|beauty|hairdresser|cosmetics)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
-      way["shop"~"^(bakery|furniture|interior_decoration|beauty|hairdresser|cosmetics)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
+      node["amenity"~"^(restaurant|fast_food|cafe|dentist|college|school|training|language_school|driving_school)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
+      way["amenity"~"^(restaurant|fast_food|cafe|dentist|college|school|training|language_school|driving_school)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
+      node["healthcare"~"^(dentist|physiotherapist|rehabilitation)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
+      way["healthcare"~"^(dentist|physiotherapist|rehabilitation)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
+      node["shop"~"^(bakery|furniture|interior_decoration|beauty|hairdresser|cosmetics|motorcycle_parts|motorcycle|motorcycle_repair|car_parts|car_repair|tyres|estate_agent)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
+      way["shop"~"^(bakery|furniture|interior_decoration|beauty|hairdresser|cosmetics|motorcycle_parts|motorcycle|motorcycle_repair|car_parts|car_repair|tyres|estate_agent)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
       node["tourism"~"^(hotel|guest_house|resort|lodging)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
       way["tourism"~"^(hotel|guest_house|resort|lodging)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
-      node["amenity"~"^(college|school|training|language_school|driving_school)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
-      way["amenity"~"^(college|school|training|language_school|driving_school)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
+      node["office"~"^(estate_agent|property_management|therapist|educational_institution)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
+      way["office"~"^(estate_agent|property_management|therapist|educational_institution)$"][!"website"][!"contact:website"][!"url"](area.searchArea);
     );
     out center tags;
     """
     headers = {
-        "User-Agent": "SKSmartLeadDiscovery/2.0 (https://www.sksmartaitechnologies.com)",
+        "User-Agent": "SKSmartLeadDiscovery/3.0 (https://www.sksmartaitechnologies.com)",
         "Accept": "application/json",
     }
     mirrors = [
@@ -192,7 +210,7 @@ def fetch_tamil_nadu_businesses(city: str, seen: set[str]) -> list[dict]:
     for url in mirrors:
         try:
             print(f"Searching Tamil Nadu map ({city}) via {url}...")
-            resp = requests.post(url, data={"data": query}, headers=headers, timeout=60)
+            resp = requests.post(url, data={"data": query}, headers=headers, timeout=65)
             resp.raise_for_status()
             elements = resp.json().get("elements", [])
             break
@@ -201,7 +219,7 @@ def fetch_tamil_nadu_businesses(city: str, seen: set[str]) -> list[dict]:
             time.sleep(3)
 
     if elements is None:
-        print(f"All Overpass mirrors busy for {city}; skipping to next Tamil Nadu city without failing.")
+        print(f"All Overpass mirrors busy for {city}; skipping to next Tamil Nadu city safely.")
         return []
 
     print(f"Found {len(elements)} raw businesses without websites in {city}, Tamil Nadu.")
@@ -261,6 +279,11 @@ def build_category_pitch(lead: dict) -> dict:
         "Furniture": "3D product catalogs, custom order inquiries, and online showroom facilities",
         "Beauty Parlour": "online service menus, bridal package showcases, and instant appointment booking facilities",
         "Education Center": "course catalogs, online student admission forms, and batch inquiry facilities",
+        "Dental Clinic": "online dental appointment booking, treatment showcases, and patient consultation facilities",
+        "Physiotherapy Center": "online therapy session booking, treatment plans, and clinic inquiry facilities",
+        "Bike Spare Parts Shop": "online spare parts catalog, model-wise search, and direct order facilities",
+        "Car Spare Parts Shop": "online auto parts catalog, part inquiry forms, and direct order facilities",
+        "Real Estate": "property listings, virtual tours, site-visit booking, and buyer inquiry facilities",
     }
     feature_line = feature_by_category.get(
         category, "online ordering and customer booking facilities"
@@ -413,7 +436,7 @@ def process_inbound_replies(contacted_emails: set[str]):
 
 def main():
     if not GMAIL_USER or not GMAIL_APP_PASSWORD:
-        print("ERROR: Missing GMAIL_USER or GMAIL_APP_PASSWORD in GitHub Secrets. Exiting cleanly.")
+        print("WARNING: Missing GMAIL_USER or GMAIL_APP_PASSWORD in GitHub Secrets. Exiting safely.")
         return
 
     seen, contacted_emails = load_seen_and_contacted()
@@ -455,7 +478,7 @@ def main():
             save_state(state)
 
     if not collected_leads:
-        print("No new Tamil Nadu email leads found in this cycle. Will check next cycle.")
+        print("No new Tamil Nadu email leads found in this cycle. Will retry next cycle.")
         save_state(state)
         return
 
@@ -465,38 +488,41 @@ def main():
         "Email", "WhatsApp Link", "Email Status", "Subject", "Email Body", "WhatsApp Pitch"
     ]
 
-    with open(CSV_FILE, "a", newline="", encoding="utf-8-sig") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
-        if not file_exists:
-            writer.writeheader()
+    try:
+        with open(CSV_FILE, "a", newline="", encoding="utf-8-sig") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            if not file_exists:
+                writer.writeheader()
 
-        for idx, lead in enumerate(collected_leads, start=1):
-            pitch = build_category_pitch(lead)
-            if state["emails_sent_today"] >= DAILY_EMAIL_CAP:
-                status = "DAILY_CAP_REACHED"
-            else:
-                print(f"[{idx}/{len(collected_leads)}] [{lead['category']}] Sending to {lead['name']} ({lead['city']}) -> {lead['email']}")
-                status = send_email(lead["email"], pitch["subject"], pitch["email_body"])
-                if status == "SENT":
-                    state["emails_sent_today"] += 1
-                    save_state(state)
-                    time.sleep(EMAIL_DELAY_SECONDS)
+            for idx, lead in enumerate(collected_leads, start=1):
+                pitch = build_category_pitch(lead)
+                if state["emails_sent_today"] >= DAILY_EMAIL_CAP:
+                    status = "DAILY_CAP_REACHED"
+                else:
+                    print(f"[{idx}/{len(collected_leads)}] [{lead['category']}] Sending to {lead['name']} ({lead['city']}) -> {lead['email']}")
+                    status = send_email(lead["email"], pitch["subject"], pitch["email_body"])
+                    if status == "SENT":
+                        state["emails_sent_today"] += 1
+                        save_state(state)
+                        time.sleep(EMAIL_DELAY_SECONDS)
 
-            writer.writerow({
-                "Date": today_str,
-                "State": "Tamil Nadu",
-                "City": lead["city"],
-                "Category": lead["category"],
-                "Business Name": lead["name"],
-                "Address": lead["address"],
-                "Email": lead["email"],
-                "WhatsApp Link": lead["wa_link"],
-                "Email Status": status,
-                "Subject": pitch["subject"],
-                "Email Body": pitch["email_body"],
-                "WhatsApp Pitch": pitch["whatsapp_message"],
-            })
-            f.flush()
+                writer.writerow({
+                    "Date": today_str,
+                    "State": "Tamil Nadu",
+                    "City": lead["city"],
+                    "Category": lead["category"],
+                    "Business Name": lead["name"],
+                    "Address": lead["address"],
+                    "Email": lead["email"],
+                    "WhatsApp Link": lead["wa_link"],
+                    "Email Status": status,
+                    "Subject": pitch["subject"],
+                    "Email Body": pitch["email_body"],
+                    "WhatsApp Pitch": pitch["whatsapp_message"],
+                })
+                f.flush()
+    except Exception as exc:
+        print(f"CSV write warning: {exc}")
 
     save_state(state)
     notify_telegram(
