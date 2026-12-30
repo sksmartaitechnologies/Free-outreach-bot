@@ -2,12 +2,13 @@ name: 24/7 Tamil Nadu Business Outreach Bot
 
 on:
   schedule:
-    # 5 daily outreach runs across Tamil Nadu (15 emails each = 75/day; increase LEADS_PER_RUN to 50 after 2 weeks for 250/day)
+    # 5 daily outreach runs across Tamil Nadu (50 emails each = 250/day)
+    # 7:30 AM IST, 11:30 AM IST, 3:30 PM IST, 7:30 PM IST, and 8:00 PM IST
     - cron: '0 2 * * *'
     - cron: '0 6 * * *'
     - cron: '0 10 * * *'
     - cron: '0 14 * * *'
-    - cron: '0 18 * * *'
+    - cron: '30 14 * * *'
     # Check lead replies every 20 minutes without querying the map
     - cron: '*/20 * * * *'
   workflow_dispatch:
