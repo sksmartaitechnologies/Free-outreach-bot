@@ -28,18 +28,16 @@ TAMIL_NADU_CITIES = [
 ]
 
 # ==========================================
-# 2. AGENCY & CAMPAIGN SETTINGS
+# 2. AGENCY & CAMPAIGN SETTINGS (250 EMAILS/DAY)
 # ==========================================
 YOUR_NAME = "Santha Kumar"
 YOUR_AGENCY_NAME = "SK SMART AI TECHNOLOGIES"
 YOUR_WHATSAPP_NUMBER = "919361483073"
 YOUR_WEBSITE = "https://www.sksmartaitechnologies.com"
 
-# Set to 15 per run x 5 runs/day = 75 emails/day during warm-up.
-# After 1-2 weeks of clean sending, change LEADS_PER_RUN = 50 and DAILY_EMAIL_CAP = 250.
-LEADS_PER_RUN = 15
-DAILY_EMAIL_CAP = 75
-EMAIL_DELAY_SECONDS = 6
+LEADS_PER_RUN = 50          # 50 per run x 5 scheduled runs/day = 250 emails/day
+DAILY_EMAIL_CAP = 250
+EMAIL_DELAY_SECONDS = 4     # 50 emails x 4s = ~3.3 minutes per batch
 
 STATE_FILE = "city_progress.json"
 CSV_FILE = "master_leads.csv"
@@ -156,7 +154,10 @@ def classify_business_category(tags: dict) -> str:
         return "Furniture"
     if shop in {"beauty", "hairdresser", "cosmetics", "massage"}:
         return "Beauty Parlour"
-    if amenity in {"college", "school", "training", "kindergarten", "university", "language_school", "music_school", "driving_school"} or tags.get("office") == "educational_institution":
+    if (
+        amenity in {"college", "school", "training", "kindergarten", "university", "language_school", "music_school", "driving_school"}
+        or tags.get("office") == "educational_institution"
+    ):
         return "Education Center"
     return "Restaurant"
 
